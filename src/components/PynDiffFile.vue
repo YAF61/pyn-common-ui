@@ -1,14 +1,34 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import PynCommentForm from './PynCommentForm.vue'
+import PynDiffPending from './PynDiffPending.vue'
 import PynDiffStat from './PynDiffStat.vue'
+import PynDiffThread from './PynDiffThread.vue'
 import PynIcon from './PynIcon.vue'
 import PynLockBadge from './PynLockBadge.vue'
 import PynModeChip from './PynModeChip.vue'
 import styles from '../styles/PynDiffFile.module.scss'
 import { diffAnchor, markedLines, segments, splitRows } from '../state/diff.state'
+import {
+  lineKey,
+  mayResolve,
+  placePending,
+  placeThreads,
+  rowKeys,
+  rowTarget,
+} from '../state/review.state'
 import { copyText } from '../utils/copy'
 import { pluralize } from '../utils/plural'
-import type { DiffExpand, DiffFile, DiffLayout, DiffLine } from '../types/diff.types'
+import type {
+  DiffExpand,
+  DiffFile,
+  DiffLayout,
+  DiffLine,
+  DiffLineRef,
+  DiffSide,
+  SplitRow,
+} from '../types/diff.types'
+import type { DiffDiscussion, PullLineComment, PullThread } from '../types/pull-request.types'
 
 const props = withDefaults(
   defineProps<{
@@ -17,16 +37,126 @@ const props = withDefaults(
     viewed?: boolean
     me?: string
     now?: Date
+    /** Line comment threads, pending comments and the open forms. */
+    discussion?: DiffDiscussion
   }>(),
   { layout: 'unified' },
 )
 const collapsed = defineModel<boolean>('collapsed', { default: false })
-const emit = defineEmits<{ 'update:viewed': [value: boolean]; expand: [DiffExpand] }>()
+const emit = defineEmits<{
+  'update:viewed': [value: boolean]
+  expand: [DiffExpand]
+  compose: [line: DiffLineRef | null]
+  replyTo: [thread: number | null]
+  comment: [PullLineComment]
+  pend: [PullLineComment]
+  discard: [PullLineComment]
+  reply: [{ thread: number; body: string }]
+  resolve: [thread: number]
+  unresolve: [thread: number]
+  draft: [body: string]
+}>()
 
+const d = computed(() => props.discussion)
+const placed = computed(() => placeThreads(props.file, d.value?.threads ?? []))
+const pending = computed(() => placePending(props.file, d.value?.pending))
+const composingKey = computed(() => {
+  const c = d.value?.composing
+  return c && c.path === props.file.path ? lineKey(c.side, c.line) : ''
+})
+const shown = computed(() => new Set(hunks.value.flatMap((h) => h.items.flatMap((i) => i.keys))))
+// A form on a line the diff no longer shows moves below the file, keeping its text.
+const composingRest = computed(() => !!composingKey.value && !shown.value.has(composingKey.value))
+// The text lives with the app when it passes `discussion.draft`, so a reload keeps it.
+const localDraft = ref('')
+const draft = computed({
+  get: () => d.value?.draft ?? localDraft.value,
+  set: (v: string) => {
+    localDraft.value = v
+    emit('draft', v)
+  },
+})
+const root = ref<HTMLElement | null>(null)
+const composer = ref<{ focus: () => void } | null>(null)
+const setComposer = (el: unknown) => (composer.value = el as { focus: () => void } | null)
+watch(composingKey, async (now, before) => {
+  localDraft.value = ''
+  await nextTick()
+  if (now) composer.value?.focus()
+  else if (before && (!document.activeElement || document.activeElement === document.body))
+    root.value?.querySelector<HTMLElement>(`[data-add-comment][data-key="${before}"]`)?.focus()
+})
+const threadError = (t: PullThread) =>
+  d.value && (d.value.replying === t.id || d.value.acting === t.id) ? d.value.error : undefined
+const composerError = computed(() =>
+  d.value?.replying == null && d.value?.acting == null ? d.value?.error : undefined,
+)
+const threadProps = (t: PullThread, showLine = false) => ({
+  thread: t,
+  owner: d.value!.owner,
+  name: d.value!.name,
+  now: props.now,
+  showLine,
+  canReply: d.value!.canReply,
+  canResolve: mayResolve(t, d.value!.me, d.value!.canResolve, d.value!.frozen),
+  replying: d.value!.replying === t.id,
+  busy: d.value!.busy,
+  error: threadError(t),
+})
+const composerProps = computed(() => ({
+  label: 'Line comment',
+  placeholder: 'Leave a comment',
+  submitLabel: 'Add single comment',
+  altSubmitLabel: d.value?.pending?.length ? 'Add review comment' : 'Start a review',
+  altOnEnter: !!d.value?.pending?.length,
+  rows: 3,
+  cancelable: true,
+  busy: d.value?.busy,
+  error: composerError.value,
+}))
+
+/** What shows under a row: its lines' threads and pending comments, and the open form. */
+function extras(keys: string[]) {
+  return {
+    threads: keys.flatMap((k) => placed.value.at.get(k) ?? []),
+    pending: keys.flatMap((k) => pending.value.at.get(k) ?? []),
+    composing: !!composingKey.value && keys.includes(composingKey.value),
+  }
+}
+const hasExtras = (x: ReturnType<typeof extras>) =>
+  x.threads.length > 0 || x.pending.length > 0 || x.composing
+const splitKeys = (row: SplitRow) => [
+  ...(row.left?.oldNo ? [lineKey('left', row.left.oldNo)] : []),
+  ...(row.right?.newNo ? [lineKey('right', row.right.newNo)] : []),
+]
+const sideTarget = (side: DiffSide, l: DiffLine | null) => {
+  const n = side === 'left' ? l?.oldNo : l?.newNo
+  return n ? { side, line: n } : null
+}
+const compose = (t: { side: DiffSide; line: number } | null) =>
+  t && emit('compose', { path: props.file.path, ...t })
+const lineComment = (body: string): PullLineComment | null => {
+  const c = d.value?.composing
+  return c ? { path: c.path, side: c.side, line: c.line, body } : null
+}
+function submitLine(kind: 'comment' | 'pend', body: string) {
+  const c = lineComment(body)
+  if (!c) return
+  if (kind === 'comment') emit('comment', c)
+  else emit('pend', c)
+}
+
+type Item = { keys: string[] } & (
+  { split: SplitRow; line?: never } | { line: DiffLine; split?: never }
+)
 const hunks = computed(() =>
   props.file.hunks.map((h) => {
     const lines = markedLines(h)
-    return { hunk: h, lines, rows: splitRows({ ...h, lines }) }
+    const items: Item[] =
+      props.layout === 'split'
+        ? splitRows({ ...h, lines }).map((split) => ({ split, keys: splitKeys(split) }))
+        : lines.map((line) => ({ line, keys: rowKeys(line) }))
+    return { hunk: h, items }
   }),
 )
 const STATUS = { added: 'Added', modified: 'Modified', deleted: 'Deleted', renamed: 'Renamed' }
@@ -58,6 +188,7 @@ const expand = (
 <template>
   <section
     :id="diffAnchor(file.path)"
+    ref="root"
     :class="styles.file"
     :data-viewed="viewed || undefined"
     :data-collapsed="collapsed || undefined"
@@ -120,7 +251,7 @@ const expand = (
             <col :class="styles.numCol" />
             <col />
           </colgroup>
-          <tbody v-for="({ hunk, lines, rows }, i) in hunks" :key="i">
+          <tbody v-for="({ hunk, items }, i) in hunks" :key="i">
             <tr :class="styles.hunk" data-hunk>
               <td :class="styles.expand" :colspan="layout === 'split' ? 1 : 2">
                 <template v-if="hunk.hiddenBefore">
@@ -147,8 +278,8 @@ const expand = (
                 {{ hunk.header }}
               </td>
             </tr>
-            <template v-if="layout === 'split'">
-              <tr v-for="(row, r) in rows" :key="r" :class="styles.row" data-row>
+            <template v-for="({ split: row, line, keys }, r) in items" :key="r">
+              <tr v-if="row" :class="styles.row" data-row>
                 <template v-for="side in ['left', 'right'] as const" :key="side">
                   <td
                     :class="[styles.num, row[side] && styles[row[side]!.kind]]"
@@ -156,6 +287,17 @@ const expand = (
                   />
                   <td :class="[styles.code, row[side] ? styles[row[side]!.kind] : styles.blank]">
                     <template v-if="row[side]">
+                      <button
+                        v-if="discussion?.canComment && sideTarget(side, row[side])"
+                        type="button"
+                        :class="styles.addComment"
+                        :aria-label="`Comment on ${side === 'left' ? 'base' : 'head'} line ${sideTarget(side, row[side])!.line}`"
+                        data-add-comment
+                        :data-key="lineKey(side, sideTarget(side, row[side])!.line)"
+                        @click="compose(sideTarget(side, row[side]))"
+                      >
+                        <PynIcon name="plus" />
+                      </button>
                       <span :class="styles.sign" aria-hidden="true">{{
                         sign(row[side]!)
                       }}</span><template
@@ -168,20 +310,62 @@ const expand = (
                   </td>
                 </template>
               </tr>
-            </template>
-            <template v-else>
-              <tr v-for="(line, l) in lines" :key="l" :class="styles.row" data-row>
-                <td :class="[styles.num, styles[line.kind]]" :data-line="line.oldNo" />
-                <td :class="[styles.num, styles[line.kind]]" :data-line="line.newNo" />
-                <td :class="[styles.code, styles[line.kind]]">
-                  <span :class="styles.sign" aria-hidden="true">{{ sign(line) }}</span><template
-                    v-for="(seg, s) in segments(line.text, line.marks)"
+              <tr v-else :class="styles.row" data-row>
+                <td :class="[styles.num, styles[line!.kind]]" :data-line="line!.oldNo" />
+                <td :class="[styles.num, styles[line!.kind]]" :data-line="line!.newNo" />
+                <td :class="[styles.code, styles[line!.kind]]">
+                  <button
+                    v-if="discussion?.canComment && rowTarget(line!)"
+                    type="button"
+                    :class="styles.addComment"
+                    :aria-label="`Comment on ${rowTarget(line!)!.side === 'left' ? 'base' : 'head'} line ${rowTarget(line!)!.line}`"
+                    data-add-comment
+                    :data-key="lineKey(rowTarget(line!)!.side, rowTarget(line!)!.line)"
+                    @click="compose(rowTarget(line!))"
+                  >
+                    <PynIcon name="plus" />
+                  </button>
+                  <span :class="styles.sign" aria-hidden="true">{{ sign(line!) }}</span><template
+                    v-for="(seg, s) in segments(line!.text, line!.marks)"
                     :key="s"
                     ><mark v-if="seg.marked" :class="styles.mark">{{ seg.text }}</mark
                     ><template v-else>{{ seg.text }}</template></template
                   >
                 </td>
               </tr>
+              <template v-if="discussion && hasExtras(extras(keys))">
+                <tr :class="styles.extras" data-thread-row>
+                  <td :colspan="layout === 'split' ? 4 : 3">
+                    <div :class="styles.threads">
+                      <PynDiffThread
+                        v-for="t in extras(keys).threads"
+                        :key="t.id"
+                        v-bind="threadProps(t)"
+                        @update:replying="emit('replyTo', $event ? t.id : null)"
+                        @reply="emit('reply', { thread: t.id, body: $event })"
+                        @resolve="emit('resolve', t.id)"
+                        @unresolve="emit('unresolve', t.id)"
+                      />
+                      <PynDiffPending
+                        v-for="(p, i) in extras(keys).pending"
+                        :key="`p${i}`"
+                        :comment="p"
+                        @discard="emit('discard', p)"
+                      />
+                      <PynCommentForm
+                        v-if="extras(keys).composing"
+                        :ref="setComposer"
+                        v-model="draft"
+                        :class="styles.composer"
+                        v-bind="composerProps"
+                        @submit="submitLine('comment', $event)"
+                        @alt-submit="submitLine('pend', $event)"
+                        @cancel="emit('compose', null)"
+                      />
+                    </div>
+                  </td>
+                </tr>
+              </template>
             </template>
           </tbody>
           <tbody v-if="lastHidden">
@@ -201,6 +385,39 @@ const expand = (
           </tbody>
         </table>
       </div>
+      <section
+        v-if="discussion && (placed.rest.length || pending.rest.length || composingRest)"
+        :class="styles.rest"
+        aria-label="Comments on lines not shown"
+        data-rest
+      >
+        <PynDiffThread
+          v-for="t in placed.rest"
+          :key="t.id"
+          v-bind="threadProps(t, true)"
+          @update:replying="emit('replyTo', $event ? t.id : null)"
+          @reply="emit('reply', { thread: t.id, body: $event })"
+          @resolve="emit('resolve', t.id)"
+          @unresolve="emit('unresolve', t.id)"
+        />
+        <PynDiffPending
+          v-for="(p, i) in pending.rest"
+          :key="`r${i}`"
+          :comment="p"
+          show-line
+          @discard="emit('discard', p)"
+        />
+        <PynCommentForm
+          v-if="composingRest"
+          :ref="setComposer"
+          v-model="draft"
+          :class="styles.composer"
+          v-bind="composerProps"
+          @submit="submitLine('comment', $event)"
+          @alt-submit="submitLine('pend', $event)"
+          @cancel="emit('compose', null)"
+        />
+      </section>
     </div>
   </section>
 </template>

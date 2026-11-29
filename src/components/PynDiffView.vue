@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import PynDiffFile from './PynDiffFile.vue'
+import PynDiffPending from './PynDiffPending.vue'
+import PynDiffThread from './PynDiffThread.vue'
 import PynEmptyState from './PynEmptyState.vue'
 import PynFileTree from './PynFileTree.vue'
 import PynIcon from './PynIcon.vue'
@@ -13,7 +15,9 @@ import {
   filterDiffFiles,
   viewedText,
 } from '../state/diff.state'
-import type { DiffExpand, DiffFile, DiffLayout } from '../types/diff.types'
+import { mayResolve, unlisted } from '../state/review.state'
+import type { DiffExpand, DiffFile, DiffLayout, DiffLineRef } from '../types/diff.types'
+import type { DiffDiscussion, PullLineComment } from '../types/pull-request.types'
 
 const props = defineProps<{
   files: DiffFile[]
@@ -23,10 +27,26 @@ const props = defineProps<{
   now?: Date
   loading?: boolean
   error?: string
+  /** Line comment threads, pending comments and the open forms; see `PynDiffFile`. */
+  discussion?: DiffDiscussion
 }>()
 const layout = defineModel<DiffLayout>('layout', { default: 'unified' })
 const filter = defineModel<string>('filter', { default: '' })
-const emit = defineEmits<{ 'update:viewed': [paths: string[]]; expand: [DiffExpand] }>()
+const emit = defineEmits<{
+  'update:viewed': [paths: string[]]
+  expand: [DiffExpand]
+  compose: [line: DiffLineRef | null]
+  replyTo: [thread: number | null]
+  comment: [PullLineComment]
+  pend: [PullLineComment]
+  discard: [PullLineComment]
+  reply: [{ thread: number; body: string }]
+  resolve: [thread: number]
+  unresolve: [thread: number]
+  draft: [body: string]
+}>()
+
+const elsewhere = computed(() => unlisted(props.files, props.discussion))
 
 const narrow = typeof matchMedia === 'function' && matchMedia('(max-width: 40rem)').matches
 const treeShut = ref(narrow)
@@ -152,11 +172,60 @@ function toggleFolder(path: string) {
           :collapsed="isCollapsed(f.path)"
           :me="me"
           :now="now"
+          :discussion="discussion"
           @update:collapsed="setCollapsed(f.path, $event)"
           @update:viewed="setViewed(f.path, $event)"
           @expand="emit('expand', $event)"
+          @compose="emit('compose', $event)"
+          @reply-to="emit('replyTo', $event)"
+          @comment="emit('comment', $event)"
+          @pend="emit('pend', $event)"
+          @discard="emit('discard', $event)"
+          @reply="emit('reply', $event)"
+          @resolve="emit('resolve', $event)"
+          @unresolve="emit('unresolve', $event)"
+          @draft="emit('draft', $event)"
         />
       </div>
+      <section
+        v-if="discussion && !loading && (elsewhere.threads.length || elsewhere.pending.length)"
+        :class="styles.elsewhere"
+        aria-labelledby="diff-elsewhere"
+        data-elsewhere
+      >
+        <h3 id="diff-elsewhere" :class="styles.elsewhereTitle">
+          Comments on files not listed here
+        </h3>
+        <PynDiffThread
+          v-for="t in elsewhere.threads"
+          :key="t.id"
+          :thread="t"
+          :owner="discussion.owner"
+          :name="discussion.name"
+          :now="now"
+          show-path
+          :can-reply="discussion.canReply"
+          :can-resolve="mayResolve(t, discussion.me, discussion.canResolve, discussion.frozen)"
+          :replying="discussion.replying === t.id"
+          :busy="discussion.busy"
+          :error="
+            discussion.replying === t.id || discussion.acting === t.id
+              ? discussion.error
+              : undefined
+          "
+          @update:replying="emit('replyTo', $event ? t.id : null)"
+          @reply="emit('reply', { thread: t.id, body: $event })"
+          @resolve="emit('resolve', t.id)"
+          @unresolve="emit('unresolve', t.id)"
+        />
+        <PynDiffPending
+          v-for="(p, i) in elsewhere.pending"
+          :key="`e${i}`"
+          :comment="p"
+          show-line
+          @discard="emit('discard', p)"
+        />
+      </section>
     </div>
   </div>
 </template>

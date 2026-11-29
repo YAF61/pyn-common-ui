@@ -21,6 +21,10 @@ const props = withDefaults(
     canClose?: boolean
     /** Adds a Cancel button that emits `cancel`. */
     cancelable?: boolean
+    /** Adds a second submit button with this label; it emits `altSubmit` with the text. */
+    altSubmitLabel?: string
+    /** Ctrl+Enter sends `altSubmit` instead of `submit`. */
+    altOnEnter?: boolean
     /** A heading above the form, such as "Add a comment". */
     heading?: string
     /** Frames the text area and its help in a bordered card. */
@@ -35,7 +39,12 @@ const props = withDefaults(
   },
 )
 const body = defineModel<string>({ default: '' })
-const emit = defineEmits<{ submit: [body: string]; close: [body: string]; cancel: [] }>()
+const emit = defineEmits<{
+  submit: [body: string]
+  altSubmit: [body: string]
+  close: [body: string]
+  cancel: []
+}>()
 
 const empty = computed(() => !body.value.trim())
 const canSubmit = computed(
@@ -47,6 +56,11 @@ defineExpose({ focus: () => area.value?.focus() })
 
 function submit() {
   if (canSubmit.value) emit('submit', body.value)
+}
+function onEnter() {
+  if (props.altOnEnter && props.altSubmitLabel) {
+    if (canSubmit.value) emit('altSubmit', body.value)
+  } else submit()
 }
 </script>
 
@@ -69,7 +83,7 @@ function submit() {
         :rows="rows"
         :maxlength="maxlength"
         :disabled="disabled || busy"
-        @submit="submit"
+        @submit="onEnter"
       />
     </div>
     <p v-if="error" :class="styles.error" role="alert">{{ error }}</p>
@@ -94,6 +108,16 @@ function submit() {
       >
         <PynIcon name="pull-closed" :class="styles.closeIcon" />
         {{ empty ? 'Close pull request' : 'Close with comment' }}
+      </button>
+      <button
+        v-if="altSubmitLabel"
+        type="button"
+        :class="styles.button"
+        :disabled="!canSubmit"
+        data-alt-submit
+        @click="emit('altSubmit', body)"
+      >
+        {{ altSubmitLabel }}
       </button>
       <button type="submit" :class="styles.submit" :disabled="!canSubmit" data-submit>
         {{ submitLabel }}
