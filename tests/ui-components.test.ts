@@ -335,6 +335,43 @@ describe('PynIcon and PynLockIcon', () => {
     expect(w.find('line').exists()).toBe(true)
   })
 
+  const drawn = (icon: unknown) =>
+    mount(PynIcon, {
+      props: { name: 'home' },
+      global: { provide: { [PYN_ICON_PACK as symbol]: { home: icon } } },
+    }).find('g').element.innerHTML
+
+  it('keeps only shapes and paint from string pack entries', () => {
+    const html = drawn(
+      '<style>*{display:none}</style><script>x()</script><path d="M0 0" onload="x()" style="a:b" class="c" id="app"/>' +
+        '<image href="https://e.com/i.png"/><a href="https://e.com"><circle r="1"/></a>' +
+        '<foreignObject><img src="x" onerror="x()"></foreignObject><rect fill="url(https://e.com/p)" width="2"/>' +
+        '<g transform="scale(2)"><circle r="3" onclick="x()"/></g><p><img src=x onerror=x()>',
+    )
+    expect(html).toBe(
+      '<path d="M0 0"></path><rect width="2"></rect><g transform="scale(2)"><circle r="3"></circle></g>',
+    )
+  })
+
+  it('keeps only allowed names from node pack entries', () => {
+    const html = drawn([
+      ['style', {}],
+      ['img src=x onerror=x()', {}],
+      ['path', { d: '"><script>', onload: 'x()', 'r="1" onclick': '1', href: '#a' }],
+      ['circle', { fill: 'u\\72l(https://e.com)', r: 1 }],
+      [
+        'g',
+        {},
+        [
+          ['foreignObject', {}],
+          ['line', { x1: 1 }],
+        ],
+      ],
+    ])
+    expect(html).not.toMatch(/<style|<img|<script|onload|onclick|href|e\.com|foreign/i)
+    expect(html).toContain('<circle r="1"></circle><g><line x1="1"></line></g>')
+  })
+
   it('opens the lock shackle', () => {
     expect(mount(PynLockIcon).attributes('data-open')).toBeUndefined()
     expect(mount(PynLockIcon, { props: { open: true } }).attributes('data-open')).toBe('')
@@ -1095,6 +1132,47 @@ describe('markdown state', () => {
       '<script>x()</script><img src="a.png" onerror="x()"><a href="javascript:x()">j</a><p style="color:red">p</p>',
     )
     expect(html).not.toMatch(/<script|onerror|javascript:|style=/i)
+  })
+
+  it.each([
+    ['a later style element', '# hi\n\n<style>*{display:none}</style>', /<style|display:none/],
+    ['an inline style element', 'x <style>*{display:none}</style>', /<style|display:none/],
+    ['an SVG style element', '<svg><style>*{display:none}</style></svg>', /<svg|<style|display/],
+    ['an authored class', '<div class="x _app_1ab">a</div> <span class="x">b</span>', /class=/],
+    ['a form', '<form action="https://e.com" method="post">a</form>', /<form|action|method/],
+    ['a password field', 'x <input type="password">', /<input|password/],
+    ['an untyped field', 'x <input value="a">', /<input/],
+    ['a button', 'x <button formaction="https://e.com">go</button>', /<button|formaction/],
+    [
+      'other controls',
+      '<select><option>a</option></select><textarea>b</textarea>',
+      /<sel|<opt|<tex/,
+    ],
+    ['an open dialog', '<dialog open>a</dialog>', /<dialog/],
+    ['a download link', '<a href="https://e.com" download="x.exe">a</a>', /download/],
+    ['a video', '<video poster="https://e.com/p.png" src="https://e.com/v"></video>', /e\.com/],
+    ['audio', '<audio src="https://e.com/a.mp3" autoplay></audio>', /e\.com|<audio/],
+    ['an SVG image', '<svg><image href="https://e.com/i.png"/></svg>', /e\.com/],
+    ['an SVG xlink', '<svg><use xlink:href="https://e.com/i.svg#a"/></svg>', /e\.com/],
+    [
+      'a table background',
+      '<table background="https://e.com/b.png"><tr><td>a</td></tr></table>',
+      /e\.com/,
+    ],
+    ['a data attribute', '<div data-markdown="x">a</div>', /data-/],
+  ])('drops %s', (_, source, forbidden) => {
+    expect(render(source)).not.toMatch(forbidden)
+  })
+
+  it('keeps highlighter classes, inert task boxes and common README markup', () => {
+    const html = render(
+      '```ts\nclass A extends B {}\n```\n\n- [x] done\n\n<details open><summary>s</summary><p align="center">p</p></details>',
+    )
+    expect(html).toContain('class="language-typescript"')
+    expect(html).toContain('class="hljs-title class_')
+    expect(html).toMatch(/<input[^>]*type="checkbox"/)
+    expect(html).toContain('disabled')
+    expect(html).toContain('<details open=""><summary>s</summary><p align="center">')
   })
 
   it('resolves relative links and images against the document folder', () => {
