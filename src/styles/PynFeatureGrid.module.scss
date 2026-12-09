@@ -12,6 +12,12 @@
   border-radius: var(--pyn-radius-lg);
 }
 
+.link {
+  color: inherit;
+  text-decoration: none;
+  @include m.focus-ring;
+}
+
 .later {
   background: var(--pyn-bg-subtle);
   border-style: dashed;
