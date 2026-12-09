@@ -10,6 +10,7 @@ withDefaults(
     heading?: string
     headingLevel?: PublicHeadingLevel
     eyebrow?: string
+    /** Plain lede text; the `lede` slot replaces it. */
     lede?: string
     /** Puts the media beside the text on wide screens instead of below it. */
     split?: boolean
@@ -32,7 +33,9 @@ const id = useId()
         <component :is="`h${headingLevel}`" :id="id" :class="styles.heading">
           <slot name="heading">{{ heading }}</slot>
         </component>
-        <p v-if="lede" :class="styles.lede">{{ lede }}</p>
+        <p v-if="lede || $slots.lede" :class="styles.lede">
+          <slot name="lede">{{ lede }}</slot>
+        </p>
         <div v-if="$slots.actions" :class="styles.actions"><slot name="actions" /></div>
         <div v-if="$slots.default" :class="styles.body"><slot /></div>
       </div>
