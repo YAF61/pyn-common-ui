@@ -1545,8 +1545,16 @@ describe('PynTree', () => {
       props: { entries: rootEntries, ...r, now, path: 'Content', branch: 'dev' },
     })
     expect(w.find('a[href*="history"]').attributes('href')).toBe(
-      '/acme/castle-quest/history?branch=dev&path=Content',
+      '/acme/castle-quest/history?branch=dev&filter=Content%2F',
     )
+  })
+
+  it('keeps glob characters in a folder name literal in the History filter', () => {
+    const w = mount(PynTree, {
+      props: { entries: rootEntries, ...r, now, path: 'a [1]/{b}*?' },
+    })
+    const href = w.find('a[href*="history"]').attributes('href')!
+    expect(new URL(href, 'http://x').searchParams.get('filter')).toBe('a [[]1[]]/[{]b[}][*][?]/')
   })
 
   it('lists folders before files', () => {
@@ -2269,16 +2277,11 @@ describe('team state', () => {
 })
 
 describe('PynAddPerson', () => {
-  it('emits a new person and clears the form', async () => {
+  it('emits an existing person by name and role', async () => {
     const w = mount(PynAddPerson, { props: { roles: ['reader', 'writer'] } })
-    const inputs = w.findAll('input')
-    await inputs[0].setValue('wendy')
-    await inputs[1].setValue('a long password')
+    await w.find('input').setValue('wendy')
     await w.find('form').trigger('submit')
-    expect(w.emitted('addUser')?.[0]).toEqual([
-      { username: 'wendy', password: 'a long password', role: 'reader' },
-    ])
-    expect((inputs[0].element as HTMLInputElement).value).toBe('')
+    expect(w.emitted('addUser')?.[0]).toEqual([{ username: 'wendy', password: '', role: 'reader' }])
   })
 })
 
@@ -5227,6 +5230,16 @@ describe('PynEmailAddresses', () => {
     expect(w.find('[role="alert"]').text()).toBe('Not available.')
   })
 
+  it('confirms a sent link in a live region, only for a pending address', async () => {
+    const w = mount(PynEmailAddresses, { props: { emails } })
+    const status = () => w.find('[role="status"]').text()
+    expect(status()).toBe('')
+    await w.setProps({ sent: 'c@x.example' })
+    expect(status()).toBe('Verification link sent to c@x.example.')
+    await w.setProps({ sent: 'a@x.example' })
+    expect(status()).toBe('')
+  })
+
   it('says when there are none', () => {
     expect(mount(PynEmailAddresses, { props: { emails: [] } }).text()).toContain('No addresses')
   })
@@ -6349,6 +6362,7 @@ describe('PynEmailStatus', () => {
   it('states address verification in words and has a labelled heading', () => {
     const on = mount(PynEmailStatus, { props: { mailer: 'smtp', verification: true } })
     expect(on.text()).toContain('On')
+    expect(on.text()).toContain('Applies to open registration')
     expect(on.text()).toContain('must confirm the email address')
     const off = mount(PynEmailStatus, { props: { mailer: 'smtp', verification: false } })
     expect(off.text()).toContain('Off')
