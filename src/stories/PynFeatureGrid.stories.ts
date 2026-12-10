@@ -15,3 +15,12 @@ export const TwoColumns: Story = { args: { columns: 2, items: featureItems.slice
 export const WithoutIcons: Story = {
   args: { items: featureItems.map(({ icon: _icon, ...rest }) => rest) },
 }
+
+export const LinkedCards: Story = {
+  args: {
+    items: featureItems.map((item, index) => ({
+      ...item,
+      href: index === 0 || item.later ? '/guide' : undefined,
+    })),
+  },
+}

@@ -1,6 +1,7 @@
 // Public page sections: mode explainer, feature grid, workflow strip, install block, call to action.
 import { flushPromises, mount } from '@vue/test-utils'
 import { readFileSync } from 'node:fs'
+import { compileString } from 'sass'
 import { describe, expect, it, vi } from 'vitest'
 import {
   PynCallToAction,
@@ -80,6 +81,30 @@ describe('PynFeatureGrid', () => {
     expect(later[0].text()).toContain('Built-in CI')
     expect(later[0].text()).toContain('Later')
     expect(w.findAll('li').filter((li) => li.text().includes('Later'))).toHaveLength(1)
+  })
+
+  it('links the whole card when href is set, except for later features', () => {
+    const w = mount(PynFeatureGrid, {
+      props: {
+        items: [
+          { title: 'Ready', body: 'Read about it', href: '/guide' },
+          { title: 'Later', body: 'Not ready', href: '/future', later: true },
+          { title: 'Plain', body: 'No destination' },
+        ],
+      },
+    })
+
+    const cards = w.findAll('ul > li')
+    expect(cards[0].findAll('a')).toHaveLength(1)
+    expect(cards[0].find('a').attributes('href')).toBe('/guide')
+    expect(cards[0].find('a').attributes('aria-label')).toBe('Ready')
+    expect(cards[0].find('a').text()).toContain('Read about it')
+    expect(cards[1].find('a').exists()).toBe(false)
+    expect(cards[2].find('a').exists()).toBe(false)
+    const css = compileString(readFileSync('src/styles/PynFeatureGrid.module.scss', 'utf8'), {
+      loadPaths: ['src/styles'],
+    }).css
+    expect(css).toMatch(/:focus-visible\s*\{[^}]*outline:/)
   })
 })
 

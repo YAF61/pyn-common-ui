@@ -92,6 +92,8 @@ export interface FeatureItem {
   body: string
   /** A `PynIcon` name. */
   icon?: string
+  /** Makes the whole card a link unless `later` is true. */
+  href?: string
   /** Not built yet: the card carries the grid's `laterLabel`. */
   later?: boolean
 }
