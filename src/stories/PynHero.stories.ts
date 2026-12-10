@@ -51,3 +51,12 @@ export const ModeHeading: Story = {
       </PynHero>`,
   }),
 }
+
+export const RichLede: Story = {
+  render: (args) => ({
+    components: { PynHero },
+    setup: () => ({ args }),
+    template:
+      '<PynHero v-bind="args"><template #lede><strong>PYN</strong> helps teams.</template></PynHero>',
+  }),
+}

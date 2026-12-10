@@ -113,6 +113,22 @@ describe('PynHero and PynFeatureSection', () => {
     expect(w.find('[data-layout]').attributes('data-layout')).toBe('split')
   })
 
+  it('renders rich lede slot content instead of the plain lede prop', () => {
+    const withProp = mount(PynHero, {
+      props: { heading: 'H', lede: 'Plain' },
+      slots: { lede: '<strong>PYN</strong> helps teams.' },
+    })
+    expect(withProp.find('section p strong').text()).toBe('PYN')
+    expect(withProp.find('section p').text()).toBe('PYN helps teams.')
+    expect(withProp.text()).not.toContain('Plain')
+
+    const withoutProp = mount(PynHero, {
+      props: { heading: 'H' },
+      slots: { lede: '<em>Rich only</em>' },
+    })
+    expect(withoutProp.find('section p em').text()).toBe('Rich only')
+  })
+
   it('renders a feature section with an h2, body and optional media', () => {
     const plain = mount(PynFeatureSection, {
       props: { heading: 'Section' },
